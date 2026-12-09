@@ -48,7 +48,11 @@ Every transition takes a record and the time and returns `{ ok: true, value }` o
 
 Grimoire keeps its file format and converts at the edge: `decodeGrimoireFile` / `toGrimoireFileItem`. Wordstation: `fromWordstation` / `toWordstationCreateItem`.
 
-- The file has no retry plan, so reading a `failed` delivery works it out again with `decideAfterFailure` from `attempts`, the error code and `lastAttemptAt`. Unlike Grimoire today, which sends failed answers again on the next start, an old `lastAttemptAt` makes the delivery due at once (`isRetryDue`) right after reading, unless it waits for a person (5 attempts or a person code).
+- The file has no retry plan, so reading a `failed` delivery works it out again with `decideAfterFailure` from `attempts`, the error code and `lastAttemptAt`. Unlike Grimoire today, which sends failed answers again on the next start, an old `lastAttemptAt` makes the delivery due at once (`isRetryDue`) right after reading, unless it waits for a person (5 attempts or a person code):
+  - A `failed` delivery with `attempts` 5 or more waits for a person after reading (wordstation's rule).
+  - A `failed` delivery with `provider-off` (`provider_disabled`) waits for a person: they turn the provider on in settings, then press "retry".
+  - Difference from Grimoire today: Grimoire sends every failed answer again on each start. With this module it does not: what waits for a person is shown to the person instead of being sent again.
+- Reading never throws. `attempts` must be a whole number, 0 or more; a time that is no date, or a retry time that would be no date (an attempt at the last date), is `corrupt`; anything unexpected while reading is `corrupt` too.
 - Stage 3 (Grimoire on this module): the envelope stays Grimoire's `VersionedRepository`; only the payload is read with `decodeGrimoireFileItem` instead of Grimoire's own reader.
 
 ## Develop

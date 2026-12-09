@@ -113,6 +113,12 @@ describe('#44 retry after a failure', () => {
       .toEqual([at(10), at(30), at(120), at(600)]);
     expect(decideAfterFailure('auto', AUTO_RETRY_MAX_ATTEMPTS, 'transport_error', NOW)).toEqual({ waitsForPerson: true, nextRetryAt: null });
   });
+  it('an attempt count off the table never picks a missing step', () => {
+    expect(decideAfterFailure('auto', 2.5, 'transport_error', NOW).nextRetryAt).toBe(at(30));
+    expect(decideAfterFailure('auto', 0, 'transport_error', NOW).nextRetryAt).toBe(at(10));
+    expect(decideAfterFailure('auto', -3, 'transport_error', NOW).nextRetryAt).toBe(at(10));
+    expect(decideAfterFailure('auto', Number.NaN, 'transport_error', NOW)).toEqual({ waitsForPerson: true, nextRetryAt: null });
+  });
   it('a code that needs a person, or manual_only, waits for a person', () => {
     for (const code of ['unreadable', 'provider_disabled', 'session_waiting_input', 'auth_error', 'non_retryable']) {
       expect(decideAfterFailure('auto', 1, code, NOW).waitsForPerson, code).toBe(true);

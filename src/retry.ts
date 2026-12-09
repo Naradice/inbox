@@ -24,6 +24,36 @@ export interface FailureDecision {
 }
 
 /**
+ * Seconds before the next automatic attempt after attempt number
+ * `attemptCount`. An attempt count off the table (not a whole number, below 1,
+ * past the end) takes the nearest step, never a missing one.
+ */
+export function autoRetryDelaySeconds(attemptCount: number): number {
+  const last = AUTO_RETRY_BACKOFF_SECONDS.length - 1;
+  const step = Number.isFinite(attemptCount) ? Math.floor(attemptCount) - 1 : last;
+  const index = Math.min(Math.max(step, 0), last);
+  return AUTO_RETRY_BACKOFF_SECONDS[index] ?? AUTO_RETRY_BACKOFF_SECONDS[last] ?? 0;
+}
+
+/**
+ * The epoch ms of the next automatic attempt, or `null` when a person is
+ * waited for. Does not throw: the result may be no date (check before
+ * `msToIso`).
+ */
+export function nextAutoRetryMs(
+  retryPolicy: RetryPolicy,
+  attemptCount: number,
+  errorCode: string | null,
+  nowMs: number,
+): number | null {
+  if (retryPolicy === 'manual_only') return null;
+  if (errorCode !== null && HUMAN_INTERVENTION_ERROR_CODES.has(errorCode)) return null;
+  // `!(a < max)` also stops on NaN.
+  if (!(attemptCount < AUTO_RETRY_MAX_ATTEMPTS)) return null;
+  return nowMs + autoRetryDelaySeconds(attemptCount) * 1000;
+}
+
+/**
  * After attempt number `attemptCount` failed with `errorCode`:
  * `manual_only`, a code that needs a person, or the last allowed attempt →
  * wait for a person; otherwise back off 10s → 30s → 2m → 10m.
@@ -34,11 +64,7 @@ export function decideAfterFailure(
   errorCode: string | null,
   now: string,
 ): FailureDecision {
-  if (retryPolicy === 'manual_only') return { waitsForPerson: true, nextRetryAt: null };
-  if ((errorCode !== null && HUMAN_INTERVENTION_ERROR_CODES.has(errorCode)) || attemptCount >= AUTO_RETRY_MAX_ATTEMPTS) {
-    return { waitsForPerson: true, nextRetryAt: null };
-  }
-  const index = Math.min(Math.max(attemptCount - 1, 0), AUTO_RETRY_BACKOFF_SECONDS.length - 1);
-  const delaySeconds = AUTO_RETRY_BACKOFF_SECONDS[index]!;
-  return { waitsForPerson: false, nextRetryAt: msToIso(isoToMs(now) + delaySeconds * 1000) };
+  const next = nextAutoRetryMs(retryPolicy, attemptCount, errorCode, isoToMs(now));
+  if (next === null) return { waitsForPerson: true, nextRetryAt: null };
+  return { waitsForPerson: false, nextRetryAt: msToIso(next) };
 }

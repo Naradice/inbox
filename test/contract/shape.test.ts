@@ -10,6 +10,7 @@ import {
   createPrefixedId,
   createUlid,
   decodeGrimoireFile,
+  decodeGrimoireFileItem,
   deliveryIdempotencyKey,
   fromWordstation,
   InboxRecordSchema,
@@ -129,6 +130,41 @@ describe('#11 revision: on the item, +1 on every change; Grimoire takes it from 
     expect(decodeGrimoireFile({ ...envelope, updatedAt: 1e20, payload: fullGrimoireItem() })).toMatchObject({ ok: false, reason: 'corrupt' });
     const badAttempt = { ...fullGrimoireItem(), delivery: { state: 'failed', attempts: 1, lastAttemptAt: -1e20, deliveredAt: 0 } };
     expect(decodeGrimoireFile({ ...envelope, payload: badAttempt })).toMatchObject({ ok: false, reason: 'corrupt' });
+  });
+  it('never throws on a failed delivery: odd attempts or a retry time past the last date are corrupt', () => {
+    const envelope = { schemaVersion: 1, recordId: 'x', revision: 1, updatedAt: 1_765_000_300_000 };
+    const failedWith = (delivery: Record<string, unknown>): unknown => ({
+      ...envelope,
+      payload: { ...fullGrimoireItem(), delivery: { state: 'failed', attempts: 1, lastAttemptAt: 1_765_000_200_000, lastError: 'send-failed', deliveredAt: 0, ...delivery } },
+    });
+    for (const attempts of [2.5, -1, Infinity, -Infinity, Number.NaN]) {
+      expect(decodeGrimoireFile(failedWith({ attempts }))).toMatchObject({ ok: false, reason: 'corrupt' });
+    }
+    // The last attempt is a date, but 10s later is not.
+    expect(decodeGrimoireFile(failedWith({ lastAttemptAt: 8.64e15 }))).toMatchObject({ ok: false, reason: 'corrupt' });
+    // Read without a retry plan, the same time is fine.
+    expect(decodeGrimoireFile(failedWith({ lastAttemptAt: 8.64e15, lastError: 'unreadable' })).ok).toBe(true);
+    expect(decodeGrimoireFile(failedWith({ attempts: 0 })).ok).toBe(true);
+  });
+  it('a failed delivery read back waits for a person after 5 attempts or when the provider is off', () => {
+    const envelope = { schemaVersion: 1, recordId: 'x', revision: 1, updatedAt: 1_765_000_300_000 };
+    const failedWith = (delivery: Record<string, unknown>): unknown => ({
+      ...envelope,
+      payload: { ...fullGrimoireItem(), delivery: { state: 'failed', attempts: 1, lastAttemptAt: 1_765_000_200_000, lastError: 'send-failed', deliveredAt: 0, ...delivery } },
+    });
+    expect(decodeGrimoireFile(failedWith({ attempts: 5 }))).toMatchObject({ ok: true, value: { delivery: { waitsForPerson: true, nextRetryAt: null } } });
+    expect(decodeGrimoireFile(failedWith({ attempts: 7 }))).toMatchObject({ ok: true, value: { delivery: { waitsForPerson: true, nextRetryAt: null } } });
+    expect(decodeGrimoireFile(failedWith({ lastError: 'provider-off' }))).toMatchObject({ ok: true, value: { delivery: { waitsForPerson: true, nextRetryAt: null } } });
+    expect(decodeGrimoireFile(failedWith({ attempts: 4 }))).toMatchObject({ ok: true, value: { delivery: { waitsForPerson: false } } });
+  });
+  it('an unexpected throw while reading is corrupt (the last net)', () => {
+    const hostile = { ...fullGrimoireItem() } as Record<string, unknown>;
+    Object.defineProperty(hostile, 'title', { enumerable: true, get: () => { throw new Error('boom'); } });
+    expect(decodeGrimoireFileItem(hostile)).toMatchObject({ ok: false, reason: 'corrupt' });
+    const envelope = { schemaVersion: 1, recordId: 'x', revision: 1, payload: fullGrimoireItem() } as Record<string, unknown>;
+    Object.defineProperty(envelope, 'updatedAt', { enumerable: true, get: () => { throw new Error('boom'); } });
+    expect(decodeGrimoireFile(envelope)).toMatchObject({ ok: false, reason: 'corrupt' });
+    expect(decodeGrimoireFile(Object.defineProperty({}, 'schemaVersion', { enumerable: true, get: () => { throw new Error('boom'); } }))).toMatchObject({ ok: false, reason: 'corrupt' });
   });
 });
 

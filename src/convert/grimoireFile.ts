@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { msToIso, isoToMs } from '../ids.js';
 import { linkToVaultPath, vaultPathToLink } from '../links.js';
-import { decideAfterFailure } from '../retry.js';
+import { decideAfterFailure, nextAutoRetryMs } from '../retry.js';
 import type { InboxDelivery, InboxRecord, Result } from '../types.js';
 import { errorFromGrimoire, errorToGrimoire } from './errorCodes.js';
 
@@ -60,7 +60,8 @@ export const GrimoireFileItemSchema = z.object({
   }).optional(),
   delivery: z.object({
     state: z.enum(['pending', 'delivering', 'delivered', 'failed', 'skipped']),
-    attempts: finite,
+    /** Attempts made: a whole number, 0 or more (2.5, -1, `Infinity` are corrupt). */
+    attempts: z.number().int().nonnegative(),
     lastAttemptAt: time,
     lastError: z.string().optional(),
     deliveredAt: time,
@@ -240,28 +241,66 @@ export function fromGrimoireFileItem(file: GrimoireFileItemInput, options: FromG
   };
 }
 
-/** Reads an unknown payload; refuses what does not decode instead of guessing. */
-export function decodeGrimoireFileItem(payload: unknown, options: FromGrimoireOptions = {}): Result<InboxRecord, 'corrupt'> {
-  const parsed = GrimoireFileItemSchema.safeParse(payload);
-  if (!parsed.success) {
-    const issue = parsed.error.issues[0];
-    return { ok: false, reason: 'corrupt', message: `Inbox item field "${issue?.path.join('.') || 'payload'}" is missing or malformed.` };
-  }
-  return { ok: true, value: fromGrimoireFileItem(parsed.data, options) };
+function isTime(ms: number): boolean {
+  return Number.isFinite(ms) && !Number.isNaN(new Date(ms).getTime());
 }
 
-/** Reads a whole file. A newer `schemaVersion` is `future`: listed, not acted on. */
-export function decodeGrimoireFile(file: unknown, options: Omit<FromGrimoireOptions, 'revision' | 'updatedAt'> = {}): Result<InboxRecord, 'corrupt' | 'future'> {
-  const envelope = GrimoireFileEnvelopeSchema.safeParse(file);
-  if (!envelope.success) return { ok: false, reason: 'corrupt', message: 'The inbox record envelope is malformed.' };
-  if (envelope.data.schemaVersion > GRIMOIRE_FILE_SCHEMA_VERSION) {
-    return { ok: false, reason: 'future', message: `Inbox record version ${envelope.data.schemaVersion} is newer than this build.` };
+/**
+ * A `failed` delivery is read with a retry plan worked out again; the time it
+ * comes to must be a date too (an attempt at the last date has no "10s later").
+ */
+function retryTimeIsDate(file: GrimoireFileItemInput): boolean {
+  const delivery = file.delivery;
+  if (!delivery || delivery.state !== 'failed') return true;
+  const next = nextAutoRetryMs('auto', delivery.attempts, errorFromGrimoire(delivery.lastError).code, delivery.lastAttemptAt > 0 ? delivery.lastAttemptAt : 0);
+  return next === null || isTime(next);
+}
+
+const UNEXPECTED: { ok: false; reason: 'corrupt'; message: string } = {
+  ok: false,
+  reason: 'corrupt',
+  message: 'The inbox record could not be read.',
+};
+
+/**
+ * Reads an unknown payload; refuses what does not decode instead of guessing.
+ * Never throws: anything unexpected while reading is `corrupt` too.
+ */
+export function decodeGrimoireFileItem(payload: unknown, options: FromGrimoireOptions = {}): Result<InboxRecord, 'corrupt'> {
+  try {
+    const parsed = GrimoireFileItemSchema.safeParse(payload);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      return { ok: false, reason: 'corrupt', message: `Inbox item field "${issue?.path.join('.') || 'payload'}" is missing or malformed.` };
+    }
+    if (!retryTimeIsDate(parsed.data)) {
+      return { ok: false, reason: 'corrupt', message: 'Inbox item field "delivery.lastAttemptAt" gives a retry time that is no date.' };
+    }
+    return { ok: true, value: fromGrimoireFileItem(parsed.data, options) };
+  } catch {
+    return { ...UNEXPECTED };
   }
-  return decodeGrimoireFileItem(envelope.data.payload, {
-    ...options,
-    revision: envelope.data.revision,
-    updatedAt: envelope.data.updatedAt,
-  });
+}
+
+/**
+ * Reads a whole file. A newer `schemaVersion` is `future`: listed, not acted on.
+ * Never throws: anything unexpected while reading is `corrupt`.
+ */
+export function decodeGrimoireFile(file: unknown, options: Omit<FromGrimoireOptions, 'revision' | 'updatedAt'> = {}): Result<InboxRecord, 'corrupt' | 'future'> {
+  try {
+    const envelope = GrimoireFileEnvelopeSchema.safeParse(file);
+    if (!envelope.success) return { ok: false, reason: 'corrupt', message: 'The inbox record envelope is malformed.' };
+    if (envelope.data.schemaVersion > GRIMOIRE_FILE_SCHEMA_VERSION) {
+      return { ok: false, reason: 'future', message: `Inbox record version ${envelope.data.schemaVersion} is newer than this build.` };
+    }
+    return decodeGrimoireFileItem(envelope.data.payload, {
+      ...options,
+      revision: envelope.data.revision,
+      updatedAt: envelope.data.updatedAt,
+    });
+  } catch {
+    return { ...UNEXPECTED };
+  }
 }
 
 function ms(iso: string | null): number {
