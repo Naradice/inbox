@@ -1,6 +1,6 @@
 {
   "name": "@naradice/inbox",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Shared rules for a human inbox (items, answers, deliveries): types, validation, transitions and converters. Pure TypeScript; no storage, HTTP or Node APIs.",
   "license": "MIT",
   "type": "module",

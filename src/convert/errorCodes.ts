@@ -19,6 +19,14 @@ export const COMMON_TO_GRIMOIRE_ERROR: Readonly<Record<string, string>> = Object
   Object.entries(GRIMOIRE_TO_COMMON_ERROR).map(([grimoire, common]) => [common, grimoire]),
 );
 
+/*
+ * Lookups by text from outside go through these maps, never `in` or
+ * `table[text]`: a name an object inherits (`constructor`, `toString`,
+ * `__proto__`, ...) would otherwise come back as a function or an object.
+ */
+const GRIMOIRE_TO_COMMON = new Map<string, string>(Object.entries(GRIMOIRE_TO_COMMON_ERROR));
+const COMMON_TO_GRIMOIRE = new Map<string, string>(Object.entries(COMMON_TO_GRIMOIRE_ERROR));
+
 /** Sentences Grimoire wrote before it wrote codes; read as the code they stand for. */
 const GRIMOIRE_LEGACY_SENTENCES: readonly (readonly [string, string])[] = [
   ['The tab was closed before the answer went in.', 'closed'],
@@ -32,7 +40,7 @@ const GRIMOIRE_LEGACY_SENTENCES: readonly (readonly [string, string])[] = [
 
 /** The Grimoire code a recorded `lastError` stands for, or `null` for text it does not know. */
 export function grimoireErrorCode(lastError: string): string | null {
-  if (lastError in GRIMOIRE_TO_COMMON_ERROR) return lastError;
+  if (GRIMOIRE_TO_COMMON.has(lastError)) return lastError;
   for (const [sentence, code] of GRIMOIRE_LEGACY_SENTENCES) {
     if (lastError.startsWith(sentence)) return code;
   }
@@ -44,7 +52,8 @@ export function grimoireErrorCode(lastError: string): string | null {
 export function errorFromGrimoire(lastError: string | undefined): { code: string | null; message: string | null } {
   if (lastError === undefined || lastError === '') return { code: null, message: null };
   const code = grimoireErrorCode(lastError);
-  if (code !== null) return { code: GRIMOIRE_TO_COMMON_ERROR[code]!, message: null };
+  const common = code === null ? undefined : GRIMOIRE_TO_COMMON.get(code);
+  if (common !== undefined) return { code: common, message: null };
   return { code: 'legacy_text', message: lastError };
 }
 
@@ -52,5 +61,5 @@ export function errorFromGrimoire(lastError: string | undefined): { code: string
 export function errorToGrimoire(code: string | null, message: string | null): string | undefined {
   if (code === null) return undefined;
   if (code === 'legacy_text') return message ?? undefined;
-  return COMMON_TO_GRIMOIRE_ERROR[code] ?? code;
+  return COMMON_TO_GRIMOIRE.get(code) ?? code;
 }

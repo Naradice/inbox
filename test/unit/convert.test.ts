@@ -189,3 +189,24 @@ describe('Grimoire → wordstation, as Grimoire sends it today', () => {
     expect(ask({ kind: 'task' }).item.allowFreeform).toBe(true);
   });
 });
+
+describe('v0.1.1 small fixes', () => {
+  it('the last net names the error it caught', () => {
+    const payload = { ...fullGrimoireItem() } as Record<string, unknown>;
+    Object.defineProperty(payload, 'title', { enumerable: true, get() { throw new TypeError('boom'); } });
+    const read = decodeGrimoireFileItem(payload);
+    expect(read).toMatchObject({ ok: false, reason: 'corrupt' });
+    expect(!read.ok && read.message).toBe('The inbox record could not be read. (TypeError: boom)');
+  });
+
+  it('a link with no file (`#only`) is dropped, not written back as an obsidian:// URL', () => {
+    const file = { ...fullGrimoireItem(), links: ['#only', 'notes/other.md', ' #x'] };
+    const read = decodeGrimoireFileItem(file);
+    if (!read.ok) throw new Error(read.message);
+    expect(read.value.item.links.map(link => link.file)).toEqual(['notes/other.md']);
+    expect(toGrimoireFileItem(read.value).links).toEqual(['notes/other.md']);
+    const onlyBad = decodeGrimoireFileItem({ ...fullGrimoireItem(), links: ['#only'] });
+    if (!onlyBad.ok) throw new Error(onlyBad.message);
+    expect(toGrimoireFileItem(onlyBad.value).links).toBeUndefined();
+  });
+});
