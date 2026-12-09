@@ -1,8 +1,8 @@
 import { z } from 'zod';
 
-import { HUMAN_INTERVENTION_ERROR_CODES } from '../constants.js';
 import { msToIso, isoToMs } from '../ids.js';
 import { linkToVaultPath, vaultPathToLink } from '../links.js';
+import { decideAfterFailure } from '../retry.js';
 import type { InboxDelivery, InboxRecord, Result } from '../types.js';
 import { errorFromGrimoire, errorToGrimoire } from './errorCodes.js';
 
@@ -19,6 +19,8 @@ import { errorFromGrimoire, errorToGrimoire } from './errorCodes.js';
 export const GRIMOIRE_FILE_SCHEMA_VERSION = 1;
 
 const finite = z.number().refine(Number.isFinite, 'Must be a finite number');
+/** Epoch ms that is a date (`new Date(ms)` is valid): anything else is corrupt, not a throw later. */
+const time = finite.refine(ms => !Number.isNaN(new Date(ms).getTime()), 'Must be a time');
 /** `true`, or absent: any other value reads as absent (Grimoire reads only `=== true`). */
 const trueOnly = z.literal(true).optional().catch(undefined);
 
@@ -49,29 +51,29 @@ export const GrimoireFileItemSchema = z.object({
   allowFreeform: z.boolean(),
   links: z.array(z.string()).optional(),
   dueAt: z.string().optional(),
-  createdAt: finite,
+  createdAt: time,
   origin: GrimoireFileOriginSchema,
   answer: z.object({
     optionId: z.string().optional(),
     text: z.string().optional(),
-    answeredAt: finite,
+    answeredAt: time,
   }).optional(),
   delivery: z.object({
     state: z.enum(['pending', 'delivering', 'delivered', 'failed', 'skipped']),
     attempts: finite,
-    lastAttemptAt: finite,
+    lastAttemptAt: time,
     lastError: z.string().optional(),
-    deliveredAt: finite,
+    deliveredAt: time,
     held: trueOnly,
   }).optional(),
   withdrawn: z.object({
-    at: finite,
+    at: time,
     by: z.enum(['thread', 'person']),
   }).optional(),
   clarifications: z.array(z.object({
     by: z.enum(['person', 'thread']),
     text: z.string(),
-    at: finite,
+    at: time,
   })).optional(),
 });
 
@@ -83,7 +85,7 @@ export const GrimoireFileEnvelopeSchema = z.object({
   schemaVersion: z.number().int(),
   recordId: z.string(),
   revision: z.number().int().nonnegative(),
-  updatedAt: finite,
+  updatedAt: time,
   payload: z.unknown(),
 });
 
@@ -165,16 +167,23 @@ export function fromGrimoireFileItem(file: GrimoireFileItemInput, options: FromG
   let delivery: InboxDelivery | null = null;
   if (file.delivery) {
     const error = errorFromGrimoire(file.delivery.lastError);
+    // Grimoire keeps no retry plan in the file: work it out again from the
+    // attempt (the same rule `failDelivery` used), so a failed delivery read
+    // back is either due for retry or waits for a person, never neither.
+    const lastAttemptAt = zeroIsNull(file.delivery.lastAttemptAt);
+    const afterFailure = file.delivery.state === 'failed'
+      ? decideAfterFailure('auto', file.delivery.attempts, error.code, lastAttemptAt ?? msToIso(0))
+      : { waitsForPerson: false, nextRetryAt: null };
     delivery = {
       id: null,
       triggerKind: file.status === 'withdrawn' ? 'person_dismiss' : 'answer',
       state: file.delivery.state,
       retryPolicy: 'auto',
       held: file.delivery.held === true && file.delivery.state === 'pending',
-      waitsForPerson: file.delivery.state === 'failed' && error.code !== null && HUMAN_INTERVENTION_ERROR_CODES.has(error.code),
+      waitsForPerson: afterFailure.waitsForPerson,
       attemptCount: file.delivery.attempts,
-      lastAttemptAt: zeroIsNull(file.delivery.lastAttemptAt),
-      nextRetryAt: null,
+      lastAttemptAt,
+      nextRetryAt: afterFailure.nextRetryAt,
       lastErrorCode: error.code,
       lastErrorMessage: error.message,
       deliveredAt: zeroIsNull(file.delivery.deliveredAt),

@@ -24,9 +24,11 @@ The rules that differed between Grimoire (G) and wordstation (W) before this mod
 | 37 | due: a real date at both layers; past refused only when asking | G | validation |
 | 38 | written answers allowed by default on a task too | W | validation |
 | 40 | answer: white space is no text; no text without `allowFreeform` on a decision (even with an option); a task is done with nothing | G | validation |
+| 40 | answer: a task refuses a chosen option, even if it has options (a task is not chosen) | G | validation |
 | 42 | an attempt begins only from pending; failed goes back to pending first | W | transitions |
 | 43 | delivered is reported from delivering; evidence at the target settles any unfinished delivery | W + G | transitions |
 | 44 | retry: auto backs off 10s/30s/2m/10m, waits for a person at 5 attempts or a person code; manual_only always waits | W | transitions |
+| 44 | a failed delivery read from a Grimoire file gets its retry plan again from `attempts`, code and `lastAttemptAt` | W | transitions |
 | 45 | an attempt cut off: auto → pending; manual_only → failed, waits for a person | W | transitions |
 | 46 | held answers go together when the thread's last open item closes | G | transitions |
 | 47 | the delivery key is the delivery id, else the item id (message text is the caller's) | both | shape |

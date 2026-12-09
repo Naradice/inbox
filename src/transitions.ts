@@ -71,13 +71,17 @@ export interface AnswerGiven {
  * - A decision needs an option or text; text only when `allowFreeform`
  *   (also next to an option).
  * - A task may be marked done with nothing at all. It takes a written note
- *   whatever `allowFreeform` says (a report, not a choice).
+ *   whatever `allowFreeform` says (a report, not a choice), and never a
+ *   chosen option, even if it has options (Grimoire: a task is not chosen).
  */
 export function validateAnswer(item: InboxItem, given: AnswerGiven): Result<{ optionId: string | null; text: string | null }, 'invalid'> {
   const text = typeof given.text === 'string' && given.text.trim() ? given.text.trim() : null;
   const optionId = given.optionId || null;
   if (text !== null && text.length > STORAGE_LIMITS.answerText) {
     return { ok: false, reason: 'invalid', message: `The text is longer than ${STORAGE_LIMITS.answerText} characters.` };
+  }
+  if (optionId !== null && item.type === 'task') {
+    return { ok: false, reason: 'invalid', message: `Inbox item ${item.id} is a task: it is marked done, not chosen.` };
   }
   if (optionId !== null && !item.options.some(option => option.id === optionId)) {
     return { ok: false, reason: 'invalid', message: `Inbox item ${item.id} has no option "${optionId}".` };

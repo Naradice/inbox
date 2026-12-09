@@ -161,6 +161,12 @@ describe('#40 answer rules', () => {
     expect(validateAnswer(task, { text: 'done, see log' }).ok).toBe(true);
     expect(validateAnswer(task, { optionId: 'a' }).ok).toBe(false);
   });
+  it('a task refuses a chosen option, even when it has options (G: a task is not chosen)', () => {
+    const task = ask({ kind: 'task' }).item;
+    const withOptions = { ...task, options: [{ id: 'a', label: 'A', description: null, style: null }] };
+    expect(validateAnswer(withOptions, { optionId: 'a' })).toMatchObject({ ok: false, reason: 'invalid' });
+    expect(validateAnswer(withOptions, { text: 'done' }).ok).toBe(true);
+  });
 });
 
 describe('the layers nest', () => {

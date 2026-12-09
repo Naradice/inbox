@@ -123,6 +123,12 @@ describe('#11 revision: on the item, +1 on every change; Grimoire takes it from 
   it('refuses a newer envelope as future, a broken one as corrupt', () => {
     expect(decodeGrimoireFile({ schemaVersion: 2, recordId: 'x', revision: 1, updatedAt: 0, payload: {} })).toMatchObject({ ok: false, reason: 'future' });
     expect(decodeGrimoireFile({ schemaVersion: 1, recordId: 'x', revision: 1, updatedAt: 0, payload: { id: 1 } })).toMatchObject({ ok: false, reason: 'corrupt' });
+    // A number that is no date is corrupt, not a throw.
+    const envelope = { schemaVersion: 1, recordId: 'x', revision: 1, updatedAt: 1_765_000_300_000 };
+    expect(decodeGrimoireFile({ ...envelope, payload: { ...fullGrimoireItem(), createdAt: 1e20 } })).toMatchObject({ ok: false, reason: 'corrupt' });
+    expect(decodeGrimoireFile({ ...envelope, updatedAt: 1e20, payload: fullGrimoireItem() })).toMatchObject({ ok: false, reason: 'corrupt' });
+    const badAttempt = { ...fullGrimoireItem(), delivery: { state: 'failed', attempts: 1, lastAttemptAt: -1e20, deliveredAt: 0 } };
+    expect(decodeGrimoireFile({ ...envelope, payload: badAttempt })).toMatchObject({ ok: false, reason: 'corrupt' });
   });
 });
 

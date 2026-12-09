@@ -10,6 +10,8 @@ import {
   beginDelivery,
   confirmDeliveredByEvidence,
   decideAfterFailure,
+  decodeGrimoireFile,
+  decodeGrimoireFileItem,
   failDelivery,
   finishDelivery,
   formatSourceKey,
@@ -24,6 +26,7 @@ import {
   retryDelivery,
   scheduleDueRetry,
   sourceKeyHashInput,
+  toGrimoireFileItem,
   withdrawItem,
   type InboxRecord,
   type Transition,
@@ -121,6 +124,29 @@ describe('#44 retry after a failure', () => {
     expect(isRetryDue(failed, at(9))).toBe(false);
     expect(isRetryDue(failed, at(10))).toBe(true);
     expect(ok(scheduleDueRetry(failed, at(10))).delivery?.state).toBe('pending');
+  });
+  it('a failed delivery written to a Grimoire file and read back keeps its retry plan', () => {
+    const reread = (record: InboxRecord): InboxRecord => {
+      const read = decodeGrimoireFileItem(toGrimoireFileItem(record));
+      if (!read.ok) throw new Error(read.message);
+      return read.value;
+    };
+    // Attempt 1 failed with a code that is tried again: due 10s after the attempt.
+    const failed = ok(failDelivery(delivering(), { errorCode: 'transport_error' }, NOW));
+    expect(reread(failed).delivery).toMatchObject({ state: 'failed', waitsForPerson: false, nextRetryAt: failed.delivery?.nextRetryAt });
+    expect(isRetryDue(reread(failed), at(10))).toBe(true);
+    // The last allowed attempt failed: waits for a person after the round trip too.
+    let record = answered();
+    for (let n = 1; n <= AUTO_RETRY_MAX_ATTEMPTS; n += 1) {
+      record = ok(failDelivery(ok(beginDelivery(record, NOW)), { errorCode: 'transport_error' }, NOW));
+      if (n < AUTO_RETRY_MAX_ATTEMPTS) record = ok(retryDelivery(record, NOW));
+    }
+    expect(record.delivery).toMatchObject({ attemptCount: AUTO_RETRY_MAX_ATTEMPTS, waitsForPerson: true });
+    expect(reread(record).delivery).toMatchObject({ waitsForPerson: true, nextRetryAt: null });
+    // An old attempt is due as soon as the file is read.
+    const file = { schemaVersion: 1, recordId: 'x', revision: 3, updatedAt: Date.parse(NOW), payload: toGrimoireFileItem(failed) };
+    const loaded = decodeGrimoireFile(file);
+    expect(loaded.ok && isRetryDue(loaded.value, LATER)).toBe(true);
   });
 });
 
