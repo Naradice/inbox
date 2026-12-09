@@ -56,7 +56,7 @@ npm run check    # lint + typecheck + test
 npm run build
 ```
 
-Tests use [Vitest](https://vitest.dev/): ESM and TypeScript without extra setup, and wordstation already uses it.
+Tests use [Vitest](https://vitest.dev/) 5: ESM and TypeScript without extra setup, and wordstation already uses Vitest (3).
 
 The contract tests (`test/contract/`) fix the rules that differed between Grimoire and wordstation; `CONTRACT.md` lists them.
 
