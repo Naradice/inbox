@@ -23,7 +23,7 @@ Pure TypeScript (strict, ESM). No storage, HTTP, SSE, SQLite, Node APIs (`node:*
 Not published to npm. Install from git, pinned to a tag or a commit:
 
 ```sh
-npm install github:Naradice/inbox#v0.1.0
+npm install github:Naradice/inbox#v0.1.1
 npm install zod@^4.6.7   # peer
 ```
 
@@ -53,6 +53,12 @@ Grimoire keeps its file format and converts at the edge: `decodeGrimoireFile` / 
   - A `failed` delivery with `provider-off` (`provider_disabled`) waits for a person: they turn the provider on in settings, then press "retry".
   - Difference from Grimoire today: Grimoire sends every failed answer again on each start. With this module it does not: what waits for a person is shown to the person instead of being sent again.
 - Reading never throws. `attempts` must be a whole number, 0 or more; a time that is no date, or a retry time that would be no date (an attempt at the last date), is `corrupt`; anything unexpected while reading is `corrupt` too.
+- A file read and written back (`decodeGrimoireFile` → `toGrimoireFileItem`) is the same item, but not always the same bytes. These are lost or changed on the way:
+  - `options: []` and `links: []` are left out (an empty list is written as no field).
+  - `origin.projectId: ''`, `answer.optionId: ''` and `answer.text: ''` are left out (an empty string is read as none).
+  - `delivery.held` on a delivery that is not `pending` is left out (only a pending delivery is held).
+  - A link `a.md#` (empty heading) is written as `a.md`; a link with no file (`#only`) is dropped.
+  - An old sentence in `lastError` (Grimoire before codes) is written back as its code (`closed`, `not-taken`, ...). Text that is no code and no known sentence is kept as it is, including names like `constructor` or `__proto__`.
 - Stage 3 (Grimoire on this module): the envelope stays Grimoire's `VersionedRepository`; only the payload is read with `decodeGrimoireFileItem` instead of Grimoire's own reader.
 
 ## Develop

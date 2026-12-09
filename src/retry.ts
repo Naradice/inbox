@@ -57,6 +57,11 @@ export function nextAutoRetryMs(
  * After attempt number `attemptCount` failed with `errorCode`:
  * `manual_only`, a code that needs a person, or the last allowed attempt →
  * wait for a person; otherwise back off 10s → 30s → 2m → 10m.
+ *
+ * @throws {RangeError} when `now` is not a time (`Date.parse` gives `NaN`), or
+ * the next attempt would fall past the last date, and an automatic retry is
+ * due (the next time is no date). Check `now` first, or use `nextAutoRetryMs`,
+ * which does not throw.
  */
 export function decideAfterFailure(
   retryPolicy: RetryPolicy,

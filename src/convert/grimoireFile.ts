@@ -144,6 +144,11 @@ function stringOrUndefined(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
 
+/** Whether a file link names a file before its `#heading`. */
+function hasFile(link: string): boolean {
+  return (link.split('#')[0] ?? '').trim() !== '';
+}
+
 function zeroIsNull(ms: number): string | null {
   return ms > 0 ? msToIso(ms) : null;
 }
@@ -206,7 +211,9 @@ export function fromGrimoireFileItem(file: GrimoireFileItemInput, options: FromG
         style: option.recommended ? 'primary' : null,
       })),
       allowFreeform: file.allowFreeform,
-      links: (file.links ?? []).map(link => vaultPathToLink(link, options.vaultName ?? null)),
+      // A link with no file (`#only`) names no note: it is dropped, not
+      // turned into `obsidian://open?file=&heading=only` (Grimoire refuses it).
+      links: (file.links ?? []).filter(hasFile).map(link => vaultPathToLink(link, options.vaultName ?? null)),
       dueAt: file.dueAt ?? null,
       source: {
         system: 'grimoire',
@@ -256,11 +263,19 @@ function retryTimeIsDate(file: GrimoireFileItemInput): boolean {
   return next === null || isTime(next);
 }
 
-const UNEXPECTED: { ok: false; reason: 'corrupt'; message: string } = {
-  ok: false,
-  reason: 'corrupt',
-  message: 'The inbox record could not be read.',
-};
+/** The last net: `corrupt`, with the error's name and a short part of its message. */
+function unexpected(error: unknown): { ok: false; reason: 'corrupt'; message: string } {
+  let detail = '';
+  try {
+    const name = error instanceof Error ? error.name : typeof error;
+    const text = error instanceof Error ? error.message : '';
+    const short = text.length > 120 ? `${text.slice(0, 120)}…` : text;
+    detail = short ? ` (${name}: ${short})` : ` (${name})`;
+  } catch {
+    // An error whose name or message throws: say nothing more.
+  }
+  return { ok: false, reason: 'corrupt', message: `The inbox record could not be read.${detail}` };
+}
 
 /**
  * Reads an unknown payload; refuses what does not decode instead of guessing.
@@ -277,8 +292,8 @@ export function decodeGrimoireFileItem(payload: unknown, options: FromGrimoireOp
       return { ok: false, reason: 'corrupt', message: 'Inbox item field "delivery.lastAttemptAt" gives a retry time that is no date.' };
     }
     return { ok: true, value: fromGrimoireFileItem(parsed.data, options) };
-  } catch {
-    return { ...UNEXPECTED };
+  } catch (error) {
+    return unexpected(error);
   }
 }
 
@@ -298,8 +313,8 @@ export function decodeGrimoireFile(file: unknown, options: Omit<FromGrimoireOpti
       revision: envelope.data.revision,
       updatedAt: envelope.data.updatedAt,
     });
-  } catch {
-    return { ...UNEXPECTED };
+  } catch (error) {
+    return unexpected(error);
   }
 }
 
